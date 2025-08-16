@@ -15,6 +15,10 @@
 (define-constant err-badge-not-found (err u106))
 (define-constant err-badge-not-eligible (err u107))
 (define-constant err-invalid-badge-type (err u108))
+(define-constant err-category-not-found (err u109))
+(define-constant err-category-already-exists (err u110))
+(define-constant err-invalid-category (err u111))
+(define-constant err-invalid-weight (err u112))
 
 (define-data-var token-id-nonce uint u0)
 (define-data-var mint-price uint u100000000)
@@ -30,6 +34,17 @@
 (define-constant badge-community-champion u8)
 (define-constant badge-perfect-score u9)
 (define-constant badge-prolific u10)
+
+(define-constant category-technical u1)
+(define-constant category-communication u2)
+(define-constant category-reliability u3)
+(define-constant category-creativity u4)
+(define-constant category-leadership u5)
+(define-constant category-collaboration u6)
+(define-constant category-problem-solving u7)
+(define-constant category-customer-service u8)
+
+(define-data-var category-id-nonce uint u0)
 
 (define-map token-metadata 
     uint 
@@ -79,6 +94,41 @@
         requirement-type: (string-ascii 20),
         requirement-value: uint,
         icon-uri: (string-ascii 250)
+    }
+)
+
+(define-map reputation-categories
+    uint
+    {
+        name: (string-ascii 30),
+        description: (string-ascii 100),
+        weight: uint,
+        active: bool,
+        created-at: uint
+    }
+)
+
+(define-map user-category-scores
+    {user: principal, category-id: uint}
+    {
+        total-score: uint,
+        reviews-count: uint,
+        average-score: uint,
+        last-updated: uint
+    }
+)
+
+(define-map category-weights
+    principal
+    {
+        technical: uint,
+        communication: uint,
+        reliability: uint,
+        creativity: uint,
+        leadership: uint,
+        collaboration: uint,
+        problem-solving: uint,
+        customer-service: uint
     }
 )
 
@@ -444,3 +494,275 @@
 (define-read-only (has-badge (user principal) (badge-type uint))
     (ok (is-some (map-get? user-badges {user: user, badge-type: badge-type})))
 )
+
+(define-public (initialize-reputation-categories)
+    (begin
+        (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (map-set reputation-categories category-technical
+            {
+                name: "Technical Skills",
+                description: "Programming, technical expertise, problem solving",
+                weight: u100,
+                active: true,
+                created-at: stacks-block-height
+            }
+        )
+        (map-set reputation-categories category-communication
+            {
+                name: "Communication",
+                description: "Written and verbal communication skills",
+                weight: u100,
+                active: true,
+                created-at: stacks-block-height
+            }
+        )
+        (map-set reputation-categories category-reliability
+            {
+                name: "Reliability",
+                description: "Consistency, dependability, meeting deadlines",
+                weight: u100,
+                active: true,
+                created-at: stacks-block-height
+            }
+        )
+        (map-set reputation-categories category-creativity
+            {
+                name: "Creativity",
+                description: "Innovation, creative problem solving",
+                weight: u100,
+                active: true,
+                created-at: stacks-block-height
+            }
+        )
+        (map-set reputation-categories category-leadership
+            {
+                name: "Leadership",
+                description: "Team leadership, mentoring, guidance",
+                weight: u100,
+                active: true,
+                created-at: stacks-block-height
+            }
+        )
+        (map-set reputation-categories category-collaboration
+            {
+                name: "Collaboration",
+                description: "Teamwork, cooperation, interpersonal skills",
+                weight: u100,
+                active: true,
+                created-at: stacks-block-height
+            }
+        )
+        (map-set reputation-categories category-problem-solving
+            {
+                name: "Problem Solving",
+                description: "Analytical thinking, solution finding",
+                weight: u100,
+                active: true,
+                created-at: stacks-block-height
+            }
+        )
+        (map-set reputation-categories category-customer-service
+            {
+                name: "Customer Service",
+                description: "Client relations, service orientation",
+                weight: u100,
+                active: true,
+                created-at: stacks-block-height
+            }
+        )
+        (var-set category-id-nonce u8)
+        (ok true)
+    )
+)
+
+(define-public (update-category-score (user principal) (category-id uint) (new-score uint))
+    (let ((category-info (unwrap! (map-get? reputation-categories category-id) err-category-not-found))
+          (current-scores (default-to 
+            {total-score: u0, reviews-count: u0, average-score: u0, last-updated: u0}
+            (map-get? user-category-scores {user: user, category-id: category-id}))))
+        (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (asserts! (< new-score u101) err-invalid-score)
+        (asserts! (get active category-info) err-invalid-category)
+        (map-set user-category-scores {user: user, category-id: category-id}
+            {
+                total-score: (+ (get total-score current-scores) new-score),
+                reviews-count: (+ (get reviews-count current-scores) u1),
+                average-score: (/ (+ (get total-score current-scores) new-score)
+                               (+ (get reviews-count current-scores) u1)),
+                last-updated: stacks-block-height
+            }
+        )
+        (begin
+            (update-weighted-overall-score user)
+            (ok true)
+        )
+    )
+)
+
+(define-public (set-user-category-weights (user principal) 
+                                         (technical uint)
+                                         (communication uint)
+                                         (reliability uint)
+                                         (creativity uint)
+                                         (leadership uint)
+                                         (collaboration uint)
+                                         (problem-solving uint)
+                                         (customer-service uint))
+    (let ((total-weight (+ technical (+ communication (+ reliability (+ creativity (+ leadership (+ collaboration (+ problem-solving customer-service)))))))))
+        (asserts! (is-eq tx-sender user) err-not-token-owner)
+        (asserts! (is-eq total-weight u800) err-invalid-weight)
+        (map-set category-weights user
+            {
+                technical: technical,
+                communication: communication,
+                reliability: reliability,
+                creativity: creativity,
+                leadership: leadership,
+                collaboration: collaboration,
+                problem-solving: problem-solving,
+                customer-service: customer-service
+            }
+        )
+        (begin
+            (update-weighted-overall-score user)
+            (ok true)
+        )
+    )
+)
+
+(define-private (update-weighted-overall-score (user principal))
+    (let ((weights (default-to
+            {technical: u100, communication: u100, reliability: u100, creativity: u100,
+             leadership: u100, collaboration: u100, problem-solving: u100, customer-service: u100}
+            (map-get? category-weights user)))
+          (tech-score (get average-score (default-to {total-score: u0, reviews-count: u0, average-score: u0, last-updated: u0}
+                        (map-get? user-category-scores {user: user, category-id: category-technical}))))
+          (comm-score (get average-score (default-to {total-score: u0, reviews-count: u0, average-score: u0, last-updated: u0}
+                        (map-get? user-category-scores {user: user, category-id: category-communication}))))
+          (rel-score (get average-score (default-to {total-score: u0, reviews-count: u0, average-score: u0, last-updated: u0}
+                        (map-get? user-category-scores {user: user, category-id: category-reliability}))))
+          (crea-score (get average-score (default-to {total-score: u0, reviews-count: u0, average-score: u0, last-updated: u0}
+                        (map-get? user-category-scores {user: user, category-id: category-creativity}))))
+          (lead-score (get average-score (default-to {total-score: u0, reviews-count: u0, average-score: u0, last-updated: u0}
+                        (map-get? user-category-scores {user: user, category-id: category-leadership}))))
+          (collab-score (get average-score (default-to {total-score: u0, reviews-count: u0, average-score: u0, last-updated: u0}
+                        (map-get? user-category-scores {user: user, category-id: category-collaboration}))))
+          (prob-score (get average-score (default-to {total-score: u0, reviews-count: u0, average-score: u0, last-updated: u0}
+                        (map-get? user-category-scores {user: user, category-id: category-problem-solving}))))
+          (cust-score (get average-score (default-to {total-score: u0, reviews-count: u0, average-score: u0, last-updated: u0}
+                        (map-get? user-category-scores {user: user, category-id: category-customer-service}))))
+          (weighted-sum (+ 
+                        (* tech-score (get technical weights))
+                        (+ (* comm-score (get communication weights))
+                        (+ (* rel-score (get reliability weights))
+                        (+ (* crea-score (get creativity weights))
+                        (+ (* lead-score (get leadership weights))
+                        (+ (* collab-score (get collaboration weights))
+                        (+ (* prob-score (get problem-solving weights))
+                           (* cust-score (get customer-service weights))))))))))
+          (total-weights (+ (get technical weights) (+ (get communication weights) (+ (get reliability weights) (+ (get creativity weights) (+ (get leadership weights) (+ (get collaboration weights) (+ (get problem-solving weights) (get customer-service weights)))))))))
+          (overall-score (if (> total-weights u0) (/ weighted-sum total-weights) u0))
+          (current-stats (default-to 
+            {total-score: u0, reviews-count: u0, average-score: u0}
+            (map-get? reputation-scores user))))
+        (map-set reputation-scores user
+            {
+                total-score: (get total-score current-stats),
+                reviews-count: (get reviews-count current-stats),
+                average-score: overall-score
+            }
+        )
+        true
+    )
+)
+
+(define-public (create-custom-category (name (string-ascii 30)) 
+                                      (description (string-ascii 100))
+                                      (weight uint))
+    (let ((category-id (var-get category-id-nonce)))
+        (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (asserts! (and (> weight u0) (<= weight u200)) err-invalid-weight)
+        (map-set reputation-categories category-id
+            {
+                name: name,
+                description: description,
+                weight: weight,
+                active: true,
+                created-at: stacks-block-height
+            }
+        )
+        (var-set category-id-nonce (+ category-id u1))
+        (ok category-id)
+    )
+)
+
+(define-public (deactivate-category (category-id uint))
+    (let ((category-info (unwrap! (map-get? reputation-categories category-id) err-category-not-found)))
+        (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (map-set reputation-categories category-id
+            (merge category-info {active: false})
+        )
+        (ok true)
+    )
+)
+
+(define-read-only (get-category-score (user principal) (category-id uint))
+    (ok (map-get? user-category-scores {user: user, category-id: category-id}))
+)
+
+(define-read-only (get-all-category-scores (user principal))
+    (ok {
+        technical: (map-get? user-category-scores {user: user, category-id: category-technical}),
+        communication: (map-get? user-category-scores {user: user, category-id: category-communication}),
+        reliability: (map-get? user-category-scores {user: user, category-id: category-reliability}),
+        creativity: (map-get? user-category-scores {user: user, category-id: category-creativity}),
+        leadership: (map-get? user-category-scores {user: user, category-id: category-leadership}),
+        collaboration: (map-get? user-category-scores {user: user, category-id: category-collaboration}),
+        problem-solving: (map-get? user-category-scores {user: user, category-id: category-problem-solving}),
+        customer-service: (map-get? user-category-scores {user: user, category-id: category-customer-service})
+    })
+)
+
+(define-read-only (get-category-info (category-id uint))
+    (ok (map-get? reputation-categories category-id))
+)
+
+(define-read-only (get-user-weights (user principal))
+    (ok (map-get? category-weights user))
+)
+
+(define-read-only (get-category-count)
+    (ok (var-get category-id-nonce))
+)
+
+(define-read-only (get-dimensional-reputation-summary (user principal))
+    (let ((overall-stats (default-to 
+            {total-score: u0, reviews-count: u0, average-score: u0}
+            (map-get? reputation-scores user)))
+          (weights (default-to
+            {technical: u100, communication: u100, reliability: u100, creativity: u100,
+             leadership: u100, collaboration: u100, problem-solving: u100, customer-service: u100}
+            (map-get? category-weights user))))
+        (ok {
+            overall-score: (get average-score overall-stats),
+            total-reviews: (get reviews-count overall-stats),
+            category-weights: weights,
+            categories: {
+                technical: (map-get? user-category-scores {user: user, category-id: category-technical}),
+                communication: (map-get? user-category-scores {user: user, category-id: category-communication}),
+                reliability: (map-get? user-category-scores {user: user, category-id: category-reliability}),
+                creativity: (map-get? user-category-scores {user: user, category-id: category-creativity}),
+                leadership: (map-get? user-category-scores {user: user, category-id: category-leadership}),
+                collaboration: (map-get? user-category-scores {user: user, category-id: category-collaboration}),
+                problem-solving: (map-get? user-category-scores {user: user, category-id: category-problem-solving}),
+                customer-service: (map-get? user-category-scores {user: user, category-id: category-customer-service})
+            }
+        })
+    )
+)
+
+
+
+
+
+
